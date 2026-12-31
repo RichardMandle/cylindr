@@ -1,42 +1,83 @@
+'''
+Command-line arguments shared by the CLI and (future) GUI
+'''
 import argparse
 
-# Config class - just argument parsing
+
+def positive_int(value):
+    value = int(value)
+    if value < 1:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return value
+
+
 class Config:
-    def __init__(self):
-        self.parser = argparse.ArgumentParser(description='Calculate Cylindrical Distribution Function (CDF) From an MD Trajectory')
+    def __init__(self, argv=None):
+        self.parser = argparse.ArgumentParser(
+            description="Calculate a cylindrical distribution function (CDF) from MD data.",
+            formatter_class=argparse.ArgumentDefaultsHelpFormatter)
         self._add_arguments()
-        self.args = self.parser.parse_args()
+        self.args = self.parser.parse_args(argv)
+        if self.args.selection_name and self.args.selection != 'name':
+            self.parser.error("-selname requires -sel name")
+        if self.args.selection_element and self.args.selection != 'element':
+            self.parser.error("-selelement requires -sel element")
 
     def _add_arguments(self):
-        # input and output file names
-        self.parser.add_argument('-top', '--topology', default='', type=str, help='Input topology filename')
-        self.parser.add_argument('-traj', '--trajectory', default='', type=str, help='Input trajectory filename')
-        self.parser.add_argument('-o', '--output_name', default='noname', type=str, help='name used for output CDF plots')
-        self.parser.add_argument('-replot', '--replot', action='store_true', help='Replot from saved data; specify pickle file to read with -o flag.')
+        p = self.parser
+        # The GUI sets the input names after constructing Config.
+        p.add_argument('-top', '--topology', default='', help='Matching MDTraj topology')
+        p.add_argument('-traj', '--trajectory', default='', help='Trajectory with whole molecules')
+        p.add_argument('-o', '-O', '--output_name', default='noname', help='Output prefix or replot input')
+        p.add_argument('-replot', '--replot', action='store_true', help='Read the CDF archive given by -o')
+        p.add_argument('-b', '--first_frame', type=int, default=0, help='First frame, zero based')
+        p.add_argument('-e', '--end_frame', type=int, help='Exclusive stop, omit for all remaining frames')
+        p.add_argument('--stride', type=positive_int, default=1, help='Use every nth frame of the slice')
 
-        # atom/molecule/residue selection arguments
-        self.parser.add_argument('-mode', '--selection_mode', default='default', type=str, help='default is to look at distances between centres of mass (COM). "-mode hybrid" computes distances between the COM and neighbouring atoms, specified according to -sel and -selname/-selelement')
-        self.parser.add_argument('-sel', '--selection', default='com', type=str, help='Selection type; defaults to centre of mass (COM). selecting "name" or "element" requires additional -selname or -selelement input.')
-        self.parser.add_argument('-selname', '--selection_name', default='', type=str, help='Used when -sel is "name"; pass atom name(s) as string, e.g. C1, O4, N9 etc.')
-        self.parser.add_argument('-selelement', '--selection_element', default='', type=str, help='Used when -sel is "element"; pass element name(s) as string, e.g. H, C, O, N etc.')
-        self.parser.add_argument('-sym', '--symmetric', action='store_true', help='If true, consider both the A-->B and B-->A interactions; the result being the cylindr plot is symmetric along its length. Ordinarily we count the interactions just once')
+        s = p.add_argument_group('molecules and sites')
+        s.add_argument('-mode', '--selection_mode', choices=('default', 'hybrid'), default='default',
+                       help='Like sites, or a selected site relative to a neighbouring molecular COM')
+        s.add_argument('-sel', '--selection', choices=('com', 'name', 'element'), default='com',
+                       help='One mass-weighted point per residue')
+        s.add_argument('-selname', '--selection_name', default='', help='Exact atom names, comma separated')
+        s.add_argument('-selelement', '--selection_element', default='', help='Element symbols, comma separated')
+        s.add_argument('--element-map', action='append', default=[], metavar='NAME=ELEMENT',
+                       help='Override the element for an exact atom name. Repeat for other names')
+        orders = s.add_mutually_exclusive_group()
+        orders.add_argument('-sym', '--symmetric', action='store_true',
+                            help='Count both orders of each pair (automatic for unlike hybrid pairs)')
+        orders.add_argument('--upper-only', action='store_true',
+                            help='Count i < j only, including for hybrid. This depends on residue order')
 
-        # parameters for calculating the CDF
-        self.parser.add_argument('-l', '--cutoff_length', default=40, type=int, help='cylindrical shell length cutoff in angstroms (default = 40)')
-        self.parser.add_argument('-r', '--cutoff_radius', default=20, type=int, help='cylindrical shell radial cutoff in angstroms (default = 20)')
-        self.parser.add_argument('-b', '--first_frame', default=0, type=int, help='frame to start at (default = 0)')
-        self.parser.add_argument('-e', '--end_frame', default=-1, type=int, help='frame to end at (default = 1)')
-        self.parser.add_argument('-res', '--res', default=4, type=int, help='spatial resolution of integration grid in points per Angstrom (default = 4)')
-        self.parser.add_argument('-ori', '--orientation', default='nem', type=str, help='specify orientation of cylinder length: "nem" = length along nematic director (default); "perp1" and "perp2" = perpendicular to nematic director (i.e. if nem=x, perp1=y and perp2=z); "user" = user supplied vector, please use the "-vec" flag and provide a 3vector (e.g. "1,0,0" = X axis)')
-        self.parser.add_argument('-vec', '--orientation_vector', default='0,0,0', type=str, help='vector describing the orientation of the cylinder length; i.e. 1,0,0 = X, 0,1,0 = Y, 0,0,1= Z. Defaults to being along the nematic director')
+        g = p.add_argument_group('geometry and calculation')
+        g.add_argument('-l', '-L', '--cutoff_length', type=positive_int, default=40, help='Axial half-length in Å')
+        g.add_argument('-r', '-R', '--cutoff_radius', type=positive_int, default=20, help='Radial cutoff in Å')
+        g.add_argument('-res', '--res', type=positive_int, default=4, help='Bins per Å on each axis')
+        g.add_argument('-ori', '--orientation', type=str.lower, default='nem',
+                       choices=('nem', 'perp1', 'perp2', 'user', 'none'),
+                       help='Global nematic axis, either perpendicular, user vector or laboratory +x')
+        g.add_argument('-vec', '--orientation_vector', default='0,0,0',
+                       help='Signed vector for -ori user, e.g. 0,1,0')
+        boundaries = g.add_mutually_exclusive_group()
+        boundaries.add_argument('--pbc', dest='pbc_mode', action='store_const', const='required',
+                                help='Require unit cells. By default use minimum images whenever cells are present')
+        boundaries.add_argument('--no-pbc', dest='pbc_mode', action='store_const', const='off',
+                                help='Use direct intermolecular distances even if unit cells are present')
+        p.set_defaults(pbc_mode='auto')
+        g.add_argument('--normalization', '--normalisation', choices=('mean', 'bulk'), default='mean',
+                       help='Scale by map mean, or by a periodic ideal gas reference (requires valid box vectors)')
+        g.add_argument('-j', '--threads', type=positive_int,
+                       help='Numba workers for the pair loop. Defaults to the available pool, capped by SLURM_CPUS_PER_TASK')
+        g.add_argument('-save', '--save', action='store_true',
+                       help='Also stream the full pair distances to a compressed NPZ for lookup.py')
 
-        # output options: save data, plot formatting
-        self.parser.add_argument('-save', '--save', action='store_true', help='save intermolecular distances as a compressed .npz file for reading by lookup.py. Default is no, because the files are big, but specify "yes" if you want them')
-        self.parser.add_argument('-log', '--log_scale', action='store_true', help='If called, plot CDF using a log scale')
-        self.parser.add_argument('-min', '--mini', default='0', type=float, help='specify the minimum value to use in CDF plot (default = 0; use min of dataset)')
-        self.parser.add_argument('-max', '--maxi', default='0', type=float, help='specify the maximum value to use in CDF plot (default = 0; use max of dataset)')
-        self.parser.add_argument('-cmap', '--cmap', default='magma', type=str, help='cmap to use in plotting (default = magma)')
-        self.parser.add_argument('-interp', '--interp', default='bilinear', type=str, help='interpolation to use in plot (default = bilinear')
-        self.parser.add_argument('-font_size', '--font_size', default=20, type=int, help='Font size for the plot')
-        self.parser.add_argument('-fig_size', '--figure_size', default= 8, type=float, help='Figure size for the plot (height; inches?)')
-        self.parser.add_argument('-diameter', action='store_true', help='If set, also output a diameter CDF with r mirrored to cover -R..+R.')
+        o = p.add_argument_group('plots')
+        o.add_argument('--no-plot', action='store_true', help='Write numerical outputs only')
+        o.add_argument('-log', '--log_scale', action='store_true', help='Retained for compatibility. Both scales are written')
+        o.add_argument('-min', '--mini', type=float, default=0., help='Colour minimum')
+        o.add_argument('-max', '--maxi', type=float, default=0., help='Colour maximum, zero for automatic')
+        o.add_argument('-cmap', '--cmap', default='magma', help='Matplotlib colour map')
+        o.add_argument('-interp', '--interp', default='bilinear', help='Image interpolation')
+        o.add_argument('-font_size', '--font_size', type=int, default=20, help='Font size')
+        o.add_argument('-fig_size', '--figure_size', type=float, default=8., help='Figure size in inches')
+        o.add_argument('-diameter', action='store_true', help='Mirror radius for display')

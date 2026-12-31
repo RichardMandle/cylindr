@@ -1,71 +1,117 @@
-# _cylindr_
-_cylindr_ computes a cylindrical pair correlation function (CDF) from an MD simulation, this is a useful tool for identifying and visualising pairing modes in (polar) anisotropic fluids.
+# cylindr
 
-_cylindr_ looks for neighbouring molecules (or particles) in cylindrical shells by their centre-of-mass. Following this, neighbour distances are binned into a 2d histogram which is normalised against the volume of the cylindrical shells and also the average number of neighbours. This returns a the CDF plot, as shown below.  Trajectory and topology reading is performed using _MDtraj_, enabling the use of _cylindr_ with a number of different MD engines (tested with Gromacs 2019.2).
+Calculate a cylindrical distribution function (CDF) from an MD trajectory. The only required files are a trajectory and its matching MDTraj topology. Supply whole molecules, one per residue. Atom order must match the trajectory. Molecules may contain different numbers of atoms.
 
-The default behaviour is for the length of the cylinder to be oriented along the vector describing the average orientation of the molecules/particles (the director), however the user can supply any 3-vector (_via_ the -ori user and -vec command line option) for orientation of the cylinder length. The cut off length (-L) and radius (-R) can be varied, as can the resolution (-res).
+[Richard J. Mandle, PLOS ONE 17, e0279679 (2022)](https://doi.org/10.1371/journal.pone.0279679) · [Project](https://github.com/RichardMandle/cylindr)
 
-_cylindr_ optionally saves intermolecular distances for each frame in the trajectory as a compressed .npz file; a companion tool - _lookup.py_ is provided for accessing this data. The user supplies a lower and upper limits for length (-L) and radius (-R) cut offs to _lookup.py_, which returns the frame number and residue indices of any pairs of molecules that satisfy these distance constraints. This permits visualisation of pairs, but also lifetime studies and so on.
+## Quick start
 
-# Requirements
-* MDtraj (tested on 1.98)
-* numpy (tested using 1.22)
-* fast_histogram
-* Matplotlib (tested using 3.5.1)
-* tqdm
-* pickle
+Run the following commands from the extracted `cylindr` directory. The dependency list includes both HDF5 readers. The filenames and atom names in the examples are illustrative. Replace them with the names in your data. **Intermolecular distances use periodic boundaries by default** when box vectors are available.
 
-* some MD data (tested using Gromacs .trr/.xtc and .gro/.pdb files)
+```bash
+python -m pip install -r requirements.txt
+python main.py -traj trajectory.xtc -top structure.pdb -o com
+python main.py -traj trajectory.xtc -top structure.pdb -o site_site -sel name -selname N1 -sym
+python main.py -traj trajectory.xtc -top structure.pdb -o com_site -mode hybrid -sel name -selname N1
+python main.py --help
+```
 
-# Returns
-* A cylindrical pair correlation function of the whole MD trajectory, e.g.:
-![github](https://user-images.githubusercontent.com/101199234/174793536-b49d7abf-e66e-4a04-8ee7-b7b1ad93aa3a.png)
+For a periodic simulation with valid box vectors, the following gives a bulk-normalised map. Use identical cutoffs when comparing materials. Reduce them if the cylinder exceeds the box limits.
 
+```bash
+python main.py -traj trajectory.xtc -top structure.pdb -o bulk \
+    -mode hybrid -sel name -selname N1 --normalization bulk -j 4
+```
 
-# Input Options
-* -traj (required): trajectory file to be read by _cylindr_
-* -top (required): topology information for -traj
-* -O (required): output file name
+**Recalculate earlier maps from the trajectory** when comparing results across versions. Changes to the periodic distance convention, site selection, director calculation and bin edges can affect the map.
 
-* -mode (optional): choose between inter-COM distances (default) or COM-selection distances (-mode=hybrid); hybrid requires a valid selection for SEL to be specified with -sel flag.
-* -sel (optional): selection mode; choose between molecular com (centre-of-mass), atom name (name) or element type (element)
-* -selname (reqd. if -sel=name): used when -sel=name; pass atom names as string (e.g. Co1, Mn0 etc.)
-* -selelement (reqd. if -sel=element): used when -sel=element; pass element names for selections as a string (e.g. H, C, Li).
+## Trajectory formats
 
-* -L (optional; default=40 Å): cylindrical shell length cutoff in Å.
-* -R (optional; default=40 Å): cylindrical shell radial cutoff in Å.
-* -b (optional): first frame of -traj to read, default is 0.
-* -e (optional): final frame of -traj to read, default is _end_.
-* -res (optional; default = 4): spatial resolutuon in steps-per-angstrom.
-* -ori (optional): orientation of cylinder length along nematic director (nem, default); perpendicular to director (perp1, perp2) or along user supplied vector (user, requires -vec)
-* -vec (optional): 3vector for cylinder orientation; default is to orient along simulation principal orientation axis.
-* -diameter (optional): Prints both sides of the CDF; no new information, but could be useful for visualisation.
+Use `-top` with a matching GRO or PDB. The topology provides residue boundaries, atom names and elements. The trajectory must already contain whole molecules. For GROMACS, `gmx trjconv -pbc whole` is suitable preparation. A simulation TPR, force-field include or LAMMPS DATA file is unnecessary for analysis.
 
-* -save (optional; default = no): save intermolecular distances as a .npz file for later reading by _lookup.py_
-* -log (optional; default = no): Use log scale in CDF plot.
-* -min (optional; default = 0): Specify minimum value used in CDF plot.
-*  -max (optional): Specify maximum value used in CDF plot; default is to determine automatically.
+| Trajectory | Usage |
+| --- | --- |
+| GROMACS XTC and TRR | Read directly. Double-precision TRR is accepted. MDTraj stores coordinates in single precision. |
+| GROMACS H5MD | Use `h5py` and a matching topology. The reader recognises the H5MD layout in `.h5md`, `.h5` and `.hdf5`. |
+| MDTraj HDF5 | Uses PyTables (`tables`) and the embedded topology. Supply the matching `-top` argument as usual. |
+| Multi-frame GRO and PDB | Read directly. |
+| LAMMPS | Use a Cartesian `.lammpstrj` dump or an unwrapped DCD and a matching GRO or PDB. |
+| TNG and G96 | Convert to TRR or XTC with `gmx trjconv` first. |
 
-The generated data is saved to a compressed .npz file so you can retrieve the CDF and volume information for later replotting or further interrogation.
+The GROMACS H5MD reader expects full-system positions in nm under `particles/system/position/value` with one lower-triangular 3 × 3 box per frame under `particles/system/box/edges/value`. Periodic calculations require three periodic directions. The reader checks for matching frame steps and times when present.
 
-# Usage Examples
-_cylindr_
-* python main.py -traj traj.trr -top conf.gro                        - vanilla; computes the CDF with all default options
-* python main.py -traj traj.trr -top conf.gro -res 2                 - uses a resolution of 2 shells per angstrom (default = 4)
-* python main.py -O foo-traj traj.trr -top conf.gro -R 60            - saves output.npz as 'foo' and uses a radial cutoff of 60 angstroms.
-* python main.py -traj traj.trr -top conf.gro -L 20 -b 10000         - uses a length cutoff of 20 ansgtroms and starts from frame 10000
-* python main.py -traj traj.trr -top conf.gro -e 2500 -ori user -vec 0,1,1     - stop at frame 2500 and orient the cylinder length along 0,1,1
-* python main.py -traj traj.trr -top conf.gro -sel name -selname F1  - Only atoms whose name is F1 are used in the CDF analysis
-* python main.py -sel element -selelement H                          - Selects by element, in this case hydrogen
-* python main.py -mode hybrid -sel name -selname O6                  - hybrid mode - computes distance between COM of each molecule in turn and all atoms of name "O6". can use -sel element and -selelement in hybrid mode also.
+```bash
+python main.py -traj whole.trr -top structure.gro -o com
+python main.py -traj whole.h5md -top structure.gro -o hybrid -mode hybrid -sel name -selname O1
+```
 
-_plotting_ and _output_
-* python main.py -traj traj.trr -top conf.gro -min 1 -max 5          - -min and -max set the minimum and maximum values of the colormap in the CDF plot
-* python main.py -traj traj.xtc -top conf.gro -log yes               - use a log normalised colormap in the CDF plot
-* python main.py -traj dump.traj -top conf.gro -save yes             - -save yes dumps distance matrix data as a .npz file, can be read by _lookup.py_ to return pair indicies over a specified length range for visualisation/lifetime anlysis
- 
-_lookup_
-* python lookup.py -i foo -L 20,21.2 -R 6,6.5                           - return pair indicies in the length range 20 to 21 angstrom, radius range 6 to 6.5 angstrom.
-* python lookup.py -i foo -L -7,-6 -R 5,6, -o foo2                      - return pair indicies in the length range -7 to -6 angstrom, radius range 5 to 6 angstrom, save output as foo2
-# Questions, problems?
-Make a Github issue :). Please be as clear and descriptive as possible, and please do feel free to reach out in person: (r[DOT]mandle[AT]leeds[DOT]ac[DOT]uk)
+For LAMMPS, use consistent image flags, Cartesian coordinates in Å and atom IDs starting at 1 in topology order. A suitable dump command for `units real` is
+
+```text
+dump whole all custom 100 whole.lammpstrj id mol type xu yu zu
+dump_modify whole sort id
+```
+
+Keep the columns and boundary flags consistent across frames. The first header is checked on input. Scaled and mixed coordinate sets are rejected. Wrapped `x y z` columns trigger a warning because a molecule split across a box face gives a misleading centre of mass. The code never unwraps individual molecules.
+
+## Which pairs are counted?
+
+| Options | Signed displacement before projection | Default pair indices |
+| --- | --- | --- |
+| No selection, or `-sel com` in either mode | COMᵢ − COMⱼ | i < j |
+| `-sel name -selname N1` | siteᵢ − siteⱼ | i < j |
+| `-sel element -selelement N` | Selected siteᵢ − selected siteⱼ | i < j |
+| `-mode hybrid -sel name -selname N1` | siteᵢ − COMⱼ | i ≠ j |
+| `-mode hybrid -sel name -selname C1,O1` | COM of C1 and O1 on i − full COMⱼ | i ≠ j |
+
+- Each selection gives **one mass-weighted point per residue**. Names are exact and case-sensitive. Element symbols are case-insensitive. Lists are unions of matching atoms. A name absent everywhere, an empty selection on any residue or an unknown mass raises an error. Different numbers of matched atoms trigger a warning.
+- `-sym` includes both orders. For identical site types this removes the arbitrary ordering of molecules along the signed axis. For hybrid site–COM maps the two orders generally differ, so both are included by default. `--upper-only` restores index-dependent i < j sampling. Self pairs are always excluded. This is an intermolecular analysis.
+- Elements and masses come from MDTraj. Some formats lack explicit element information, so check any inferred assignments. Supply `--element-map NAME=ELEMENT` to override an exact atom name. Repeat the option for additional names. The override applies consistently to selections, COMs and the director. Elemental masses can differ from force-field masses.
+
+## Director and distances
+
+The default `-ori nem` uses a single global director over all selected frames. For each whole molecule, take the longest mass-weighted gyration axis **u** (the smallest principal moment of inertia). The leading eigenvector of **Q** = (3⟨**u u**ᵀ⟩ − **I**)/2 defines the cylinder axis **n**. Its eigenvalue is the global S₂. Opposite choices of sign for **u** contribute equally. Degenerate molecular axes are excluded with a warning. If none is defined, choose a fixed axis.
+
+The largest-magnitude component of the global director is made positive for reproducibility. This convention carries no information about the sign of polar order. For a fixed signed laboratory axis use `-ori user -vec 0,1,0`, or `-vec=-1,0,0` for negative x. `-ori none` means +x. Both fixed choices skip the eigensolver. `-ori perp1` and `-ori perp2` give mutually perpendicular axes normal to **n**.
+
+For a displacement **d**, the height is **d** · **n** and the radius is |**d** × **n**|. Both positions remain in the original laboratory frame. The code projects the displacement once.
+
+## Frames, box and normalisation
+
+- `-b` is the zero-based first frame. `-e` is an exclusive stop. Omitting `-e` includes the last frame. `--stride 10` samples every tenth frame starting at `-b`. The whole trajectory is loaded before slicing. A stride reduces computation and the size of the site arrays. It does not avoid the initial load.
+- All modes use the supplied atomic geometry to calculate molecular COMs, selected sites and the director. Make molecules whole before analysis. Atoms may lie outside the primary box. Frame-to-frame continuity is unnecessary for the CDF.
+- With a valid cell, cylindr uses the nearest periodic image for every pair in every frame before projecting the displacement. This covers orthorhombic and triclinic cells, including time-dependent boxes. Both the CDF and `-save` use the same convention. For example, two centres at 0.1 and 9.9 nm along one axis of a 10 nm cube are 0.2 nm apart across the boundary.
+- If the trajectory has no cell information, cylindr warns and uses direct distances. Pass `--pbc` to require valid periodic data. An invalid cell in the selected frames raises an error. Use `--no-pbc` for direct Cartesian distances, including for a non-periodic system with a placeholder box. Keep cell vectors and coordinates in the same reference frame.
+- `-l` is the axial half-length L (40 Å), `-r` the radius R (20 Å) and `-res` the number of bins per Å (4). The grid covers [−L, L) × [0, R) in half-open bins. Shell volumes use the very same edges, ΔV = π(r²ₒᵤₜ − r²ᵢₙ) Δh. All radial bins are displayed, including the one at the axis.
+- `--normalization mean` is the default. The pooled count in each bin is divided by its volume and the resulting map is divided by its arithmetic mean. This scale depends on the plotted window. An empty histogram gives a warning and a zero map.
+- `--normalization bulk` requires periodic cells and divides each count by ΔV × ∑ₜ P/Vₜ. Here Vₜ is the frame volume and P = N(N−1) for both orders, or half that for i < j. A uniform ideal gas has expected value one. In a rectangular box the cylinder must fit along each box axis. Tilted cells use the more conservative condition √(L² + R²) < half the smallest face-to-face height. If the check fails, bulk mode stops and mean mode warns that outer bins may be depleted.
+
+## Speed and memory
+
+The full trajectory is available for the director. The code computes the mass weights once, uses bounded coordinate blocks and accumulates 64-bit integer counts in one grid per Numba worker. The default grid uses 200 KiB per worker. Ordinary runs do not retain pair matrices or per-frame maps. Pair work still scales as frames × molecules². Numba compiles during the first run and caches the compiled code where possible.
+
+`-j 4` or `--threads 4` requests four workers for the pair loop. By default the program uses the available Numba pool, capped by `SLURM_CPUS_PER_TASK` when set. On an allocated node, for example, run one Python process with
+
+```bash
+export NUMBA_NUM_THREADS="${SLURM_CPUS_PER_TASK:-4}"
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+python main.py -traj trajectory.xtc -top structure.pdb -o run -sym --no-plot
+```
+
+## Outputs and lookup
+
+`run_CDF_data.npz` contains the 2-D `cdf`, raw `counts`, `volume`, `h_edges`, `r_edges`, `axis`, `frame_indices` and `config_json`. Automatic orientation adds `director` and `S2`. A valid periodic window adds `exposure` and `cdf_bulk`, including in mean mode. Height is the first array dimension. The legacy `config` entry is retained. Use `config_json` to avoid loading a pickled object. `run.txt` records the settings in JSON. The `pbc_mode` field stores the requested mode (auto, required or off). The boolean `pbc` records whether minimum images were actually used. The pair archive also includes this boolean.
+
+Linear and log plots are written when the data permit. Use `--no-plot` for numerical output only, `-diameter` to mirror the display, or `-min`, `-max`, `-cmap` and `-interp` to adjust presentation. New archives preserve plot extents. Supply the original `-l` and `-r` when replotting earlier files.
+
+```bash
+python main.py -replot -o run_CDF_data.npz -diameter
+python main.py -traj trajectory.xtc -top structure.pdb -o short -b 0 -e 50 -save -sym
+python lookup.py -i short_pair_data.npz -L=-7,-6 -R 0,5 -o hits --original-frames
+```
+
+`-save` recomputes and streams the dense float32 distance arrays to a standard NPZ, one component per pass. The uncompressed pair data still cost 8 × frames × N² bytes. Use this option for the slices you need. `lookup.py` reads the new keys and the older `Dist_L` and `Dist_R` keys in bounded blocks. Its CSV columns are the zero-based frame within the slice, then one-based residues i and j. `--original-frames` uses source frame numbers when available. Windows include their lower bound and exclude the upper bound. Stored float32 values can round across a bin edge compared with the double-precision CDF calculation.
+
+## Verification
+
+Run `python -m unittest discover -s tests -v` from this directory. The suite builds its own small XTC, TRR, PDB and GRO fixtures. The benchmark driver in `benchmarks/measure.py` accepts the path to either source tree. See [the benchmark guide](benchmarks/README.md) for reproducible timing commands.

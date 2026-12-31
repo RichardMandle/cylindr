@@ -1,0 +1,10 @@
+# Core analysis, plotting and lookup
+numpy
+mdtraj
+numba
+tqdm
+matplotlib
+
+# HDF5 readers. Omit these two if using only XTC, TRR, GRO, PDB or LAMMPS dumps.
+h5py    # GROMACS H5MD
+tables  # MDTraj HDF5

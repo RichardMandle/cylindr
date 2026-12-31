@@ -1,43 +1,45 @@
-from config import Config
-from trajectory import TrajectoryProcessor
+"""Command line entry point for cylindr."""
 from analysis import CDFAnalysis
+from config import Config
 from plotting import Plotting
-import platform
+from trajectory import TrajectoryProcessor
 
-if __name__ == "__main__":
-    print('                 _  _             _        ')
-    print('                | |(_)           | |       ')
-    print('     ___  _   _ | | _  _ __    __| | _ __  ')
+
+def main(argv=None):
+    config = Config(argv)
+    args = config.args
+    print(r'                 _  _             _        ')
+    print(r'                | |(_)           | |       ')
+    print(r'     ___  _   _ | | _  _ __    __| | _ __  ')
     print(r'    / __|| | | || || ||  _ \  / _` || ,__| ')
-    print('   | (__ | |_| || || || | | || (_| || |    ')
+    print(r'   | (__ | |_| || || || | | || (_| || |    ')
     print(r'    \___| \__, ||_||_||_| |_| \__,_||_|    ')
-    print('           __/ |                           ')
-    print('          |___/                        V2.0')
-    print("running on", platform.system(), platform.release(), platform.version())
+    print(r'           __/ |                           ')
+    print(r'          |___/                        V3.0')
     print("Please cite the paper: 10.1371/journal.pone.0279679")
-    config = Config()
-
-    if not config.args.replot:  # Normal mode
-        traj_processor = TrajectoryProcessor(config)
-        analysis = CDFAnalysis(config, traj_processor)
-        analysis.calculate_distances()
-        analysis.cylindrical_pcf()
-        plotting = Plotting(config, analysis)
-        filename = plotting.generate_filename()
-        plotting.generate_cdf()
-        plt = plotting.plot_cdf()       
-        plotting.save_plot_data(f"{filename}_CDF_data.npz") # write cdf + vol + config to npz for retrieva/replot
-        print(f'CDF data saved to {filename}_CDF_data.npz')
-        plotting.save_config(filename)                      # Save configuration settings
-        print(f'Config data written to {filename}.txt')
-        
-    else:  # Replot mode
+    if args.replot:
         plotting = Plotting(config)
-        filename = config.args.output_name
-        plotting.load_plot_data(filename)
-        plt = plotting.plot_cdf()
+        plotting.load_plot_data(args.output_name)
+        plotting.plot_cdf()
+        return
 
-    print('Plotting done :)')
-    if not config.args.replot and config.args.save:
-        print('Saving data...')
-        analysis.save_additional_data(f"{filename}_pair_data.npz")
+    processor = TrajectoryProcessor(config)
+    analysis = CDFAnalysis(config, processor)
+    analysis.calculate_distances()
+    analysis.cylindrical_pcf()
+    plotting = Plotting(config, analysis)
+    prefix = plotting.generate_filename()
+    plotting.generate_cdf()
+    plotting.save_plot_data(f"{prefix}_CDF_data.npz")
+    plotting.save_config(prefix)
+    print(f"CDF saved to {prefix}_CDF_data.npz")
+    if args.save:
+        analysis.save_additional_data(f"{prefix}_pair_data.npz")
+    plotting.plot_cdf()
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (ValueError, OSError) as error:
+        raise SystemExit(f"cylindr: {error}") from None
